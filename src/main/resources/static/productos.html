@@ -77,15 +77,6 @@
 
     <div class="pagina productos-content">
 
-      <!-- Pestañas — .tab-btn y .tab-panel usados por productos.js -->
-      <div class="productos-tabs-card">
-        <div class="tabs">
-          <button class="tab-btn activo" onclick="cambiarTab('productos')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>Productos</button>
-          <button class="tab-btn" onclick="cambiarTab('categorias')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13V6a2 2 0 0 0-2-2H7L3 8l8 8 4-4Z"/><circle cx="8" cy="8" r="1"/></svg>Categorías</button>
-          <button class="tab-btn" onclick="cambiarTab('proveedores')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20v-1a6 6 0 0 1 12 0v1M16 4.5a3 3 0 0 1 0 6M18 14a5 5 0 0 1 3 4.6V20"/></svg>Proveedores</button>
-        </div>
-      </div>
-
       <!-- TAB PRODUCTOS -->
       <div class="tab-panel activo" id="tab-productos">
         <div class="panel productos-table-card">
@@ -109,8 +100,12 @@
                   <option value="EXCESO">Exceso</option>
                 </select>
               </label>
+              <label class="productos-select-wrap productos-provider-select" aria-label="Filtrar por proveedor">
+                <select id="filtro-proveedor" class="select-filtro"><option value="">Todos los proveedores</option></select>
+              </label>
             </div>
             <div class="toolbar-acciones productos-toolbar-actions">
+              <button class="btn btn-secundario" onclick="cambiarTab('categorias')">Categorías</button>
               <button class="btn btn-primario productos-tab-action productos-action-product" onclick="abrirModalProducto()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Nuevo producto</button>
             </div>
           </div>
@@ -121,6 +116,7 @@
               <thead>
                 <tr>
                   <th><button type="button" class="productos-sort-button" data-sort="nombre" aria-sort="none" onclick="ordenarProductos('nombre')">Nombre<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 6 3-3 3 3M5 10l3 3 3-3"/></svg></button></th>
+                  <th>Código</th>
                   <th><button type="button" class="productos-sort-button" data-sort="categoria" aria-sort="none" onclick="ordenarProductos('categoria')">Categoría<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 6 3-3 3 3M5 10l3 3 3-3"/></svg></button></th>
                   <th><button type="button" class="productos-sort-button" data-sort="proveedor" aria-sort="none" onclick="ordenarProductos('proveedor')">Proveedor<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 6 3-3 3 3M5 10l3 3 3-3"/></svg></button></th>
                   <th><button type="button" class="productos-sort-button" data-sort="stockActual" aria-sort="none" onclick="ordenarProductos('stockActual')">Stock actual<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 6 3-3 3 3M5 10l3 3 3-3"/></svg></button></th>
@@ -133,7 +129,7 @@
               </thead>
               <tbody id="tabla-productos-body">
                 <tr class="cargando-fila">
-                  <td colspan="9"><span class="spinner spinner-dark"></span> Cargando productos...</td>
+                  <td colspan="10"><span class="spinner spinner-dark"></span> Cargando productos...</td>
                 </tr>
               </tbody>
             </table>
@@ -146,31 +142,16 @@
         <div class="panel">
           <div class="panel-header">
             <h3>Categorías</h3>
-            <button class="btn btn-primario" onclick="abrirModalCategoria()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Nueva categoría</button>
+            <div class="toolbar-acciones">
+              <button class="btn btn-secundario" onclick="cambiarTab('productos')">Volver a productos</button>
+              <button class="btn btn-primario" onclick="abrirModalCategoria()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Nueva categoría</button>
+            </div>
           </div>
           <div class="tabla-wrapper">
             <table class="productos-list-table productos-entity-table productos-category-table">
               <thead><tr><th>ID</th><th>Nombre</th><th>Acciones</th></tr></thead>
               <tbody id="tabla-categorias-body">
                 <tr class="cargando-fila"><td colspan="3"><span class="spinner spinner-dark"></span> Cargando...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      <!-- TAB PROVEEDORES -->
-      <div class="tab-panel" id="tab-proveedores">
-        <div class="panel">
-          <div class="panel-header">
-            <h3>Proveedores</h3>
-            <button class="btn btn-primario" onclick="abrirModalProveedor()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Nuevo proveedor</button>
-          </div>
-          <div class="tabla-wrapper">
-            <table class="productos-list-table productos-entity-table productos-provider-table">
-              <thead><tr><th>ID</th><th>Nombre</th><th>Teléfono</th><th>Acciones</th></tr></thead>
-              <tbody id="tabla-proveedores-body">
-                <tr class="cargando-fila"><td colspan="4"><span class="spinner spinner-dark"></span> Cargando...</td></tr>
               </tbody>
             </table>
           </div>
@@ -339,36 +320,6 @@
     <div class="modal-footer">
       <button class="btn btn-primario" onclick="guardarCategoria()">Guardar categoría</button>
       <button class="btn btn-secundario" onclick="cerrarModal('modal-categoria')">Cancelar</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL PROVEEDOR — id="modal-proveedor" ===== -->
-<div class="modal-overlay" id="modal-proveedor">
-  <div class="modal" style="max-width:400px;">
-    <div class="modal-header">
-      <h3 id="modal-prov-titulo">Nuevo proveedor</h3>
-      <button class="btn-cerrar-modal" onclick="cerrarModal('modal-proveedor')" aria-label="Cerrar">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18">
-          <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-        </svg>
-      </button>
-    </div>
-    <div class="modal-body">
-      <input type="hidden" id="prov-id" />
-      <div class="form-grupo">
-        <label for="prov-nombre">Nombre *</label>
-        <input type="text" id="prov-nombre" class="form-control" maxlength="120" placeholder="Nombre del proveedor" />
-        <span class="form-error" id="err-prov-nombre">El nombre es obligatorio.</span>
-      </div>
-      <div class="form-grupo">
-        <label for="prov-telefono">Teléfono</label>
-        <input type="text" id="prov-telefono" class="form-control" maxlength="20" placeholder="Opcional" />
-      </div>
-    </div>
-    <div class="modal-footer">
-      <button class="btn btn-primario" onclick="guardarProveedor()">Guardar proveedor</button>
-      <button class="btn btn-secundario" onclick="cerrarModal('modal-proveedor')">Cancelar</button>
     </div>
   </div>
 </div>
