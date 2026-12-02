@@ -19,7 +19,8 @@ class CorreoServiceTests {
         RestClient.Builder builder = RestClient.builder();
         MockRestServiceServer servidor = MockRestServiceServer.bindTo(builder).build();
         CorreoService correoService = new CorreoService(
-                builder.build(), "test-api-key", "noreply@luany.com", "LUANY");
+                builder.build(), "test-api-key", "noreply@luany.com", "LUANY", "",
+                "https://sistema-luany-inventario.onrender.com");
 
         servidor.expect(requestTo("https://api.brevo.com/v3/smtp/email"))
                 .andExpect(method(HttpMethod.POST))
@@ -40,6 +41,27 @@ class CorreoServiceTests {
         assertDoesNotThrow(() ->
                 correoService.enviarBienvenida(
                         "ana@luany.com", "Ana", "ana.usuario", "clave-temporal-segura"));
+        servidor.verify();
+    }
+
+    @Test
+    void enviaElOtpAlCorreoSinIncluirloEnDatosDistintosDelMensaje() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer servidor = MockRestServiceServer.bindTo(builder).build();
+        CorreoService correoService = new CorreoService(
+                builder.build(), "test-api-key", "noreply@luany.com", "LUANY");
+
+        servidor.expect(requestTo("https://api.brevo.com/v3/smtp/email"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("api-key", "test-api-key"))
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "\"subject\":\"Tu código de verificación LUANY\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("123456")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("válido durante 5 minutos")))
+                .andRespond(withSuccess());
+
+        correoService.enviarOtp("ana@luany.com", "Ana", "123456");
         servidor.verify();
     }
 

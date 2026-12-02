@@ -18,21 +18,23 @@ public class CorreoService {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CorreoService.class);
     private static final String BREVO_EMAILS_URL = "https://api.brevo.com/v3/smtp/email";
-    private static final String URL_ACCESO = "https://sistema-luany-inventario.onrender.com/";
 
     private final RestClient restClient;
     private final String apiKey;
     private final String remitenteEmail;
     private final String remitenteNombre;
     private final String administradorSeguridadEmail;
+    private final String urlAcceso;
 
     @Autowired
     public CorreoService(
             @Value("${brevo.api-key:}") String apiKey,
             @Value("${mail.from.email}") String remitenteEmail,
             @Value("${mail.from.name}") String remitenteNombre,
-            @Value("${security.admin.email:}") String administradorSeguridadEmail) {
-        this(RestClient.create(), apiKey, remitenteEmail, remitenteNombre, administradorSeguridadEmail);
+            @Value("${security.admin.email:}") String administradorSeguridadEmail,
+            @Value("${luany.public-url:http://localhost:8080}") String urlAcceso) {
+        this(RestClient.create(), apiKey, remitenteEmail, remitenteNombre,
+                administradorSeguridadEmail, urlAcceso);
     }
 
     CorreoService(
@@ -41,11 +43,23 @@ public class CorreoService {
             String remitenteEmail,
             String remitenteNombre,
             String administradorSeguridadEmail) {
+        this(restClient, apiKey, remitenteEmail, remitenteNombre,
+                administradorSeguridadEmail, "http://localhost:8080");
+    }
+
+    CorreoService(
+            RestClient restClient,
+            String apiKey,
+            String remitenteEmail,
+            String remitenteNombre,
+            String administradorSeguridadEmail,
+            String urlAcceso) {
         this.restClient = restClient;
         this.apiKey = apiKey;
         this.remitenteEmail = remitenteEmail;
         this.remitenteNombre = remitenteNombre;
         this.administradorSeguridadEmail = administradorSeguridadEmail;
+        this.urlAcceso = normalizarUrlAcceso(urlAcceso);
     }
 
     CorreoService(
@@ -53,7 +67,8 @@ public class CorreoService {
             String apiKey,
             String remitenteEmail,
             String remitenteNombre) {
-        this(restClient, apiKey, remitenteEmail, remitenteNombre, "");
+        this(restClient, apiKey, remitenteEmail, remitenteNombre,
+                "", "http://localhost:8080");
     }
 
     public void enviarBienvenida(
@@ -76,7 +91,7 @@ public class CorreoService {
 
                 Ingresa en %s. Por seguridad, deberás cambiar la contraseña en tu primer inicio de sesión.
                 Este es un mensaje automático de LUANY.
-                """.formatted(nombre, nombreUsuario, destinatario, passwordTemporal, URL_ACCESO);
+                """.formatted(nombre, nombreUsuario, destinatario, passwordTemporal, urlAcceso);
 
         String contenidoHtml = """
                 <!DOCTYPE html>
@@ -155,7 +170,7 @@ public class CorreoService {
                 </body>
                 </html>
                 """.formatted(escaparHtml(nombre), escaparHtml(nombreUsuario), escaparHtml(destinatario),
-                escaparHtml(passwordTemporal), URL_ACCESO);
+                escaparHtml(passwordTemporal), urlAcceso);
 
         Map<String, Object> solicitud = Map.of(
                 "sender", remitente(),
@@ -334,6 +349,13 @@ public class CorreoService {
         return Map.of("name", remitenteNombre, "email", remitenteEmail);
     }
 
+    private static String normalizarUrlAcceso(String url) {
+        if (url == null || url.isBlank()) {
+            return "http://localhost:8080/";
+        }
+        return url.endsWith("/") ? url : url + "/";
+    }
+
     private boolean configuracionCompleta() {
         return apiKey != null && !apiKey.isBlank()
                 && remitenteEmail != null && !remitenteEmail.isBlank()
@@ -359,6 +381,74 @@ public class CorreoService {
                 .replace("'", "&#39;");
     }
 
+    public void enviarOtp(String destinatario, String nombre, String codigo) {
+        if (!configuracionCompleta()) {
+            LOGGER.error("No se pudo enviar el código OTP: falta configuración de Brevo.");
+            throw new CorreoEnvioException();
+        }
+
+        String contenidoTexto = """
+                Hola %s:
+
+                Tu código de verificación de LUANY es: %s
+
+                Este código es válido durante 5 minutos y solo puede usarse una vez.
+                Si no solicitaste este código, ignora este mensaje.
+                Este es un mensaje automático de LUANY.
+                """.formatted(nombre, codigo);
+
+        String contenidoHtml = """
+                <!DOCTYPE html>
+                <html lang="es">
+                <head><meta charset="UTF-8"><title>Código de verificación LUANY</title></head>
+                <body style="margin:0;padding:0;background-color:#F7F3FF;font-family:Arial,Helvetica,sans-serif;color:#241442;">
+                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%%" style="background-color:#F7F3FF;padding:32px 12px;">
+                    <tr><td align="center">
+                      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600"
+                        style="width:100%%;max-width:600px;background:#fff;border:1px solid #E9D8FF;border-radius:18px;overflow:hidden;">
+                        <tr><td align="center" style="padding:28px 24px;background:#873CF0;color:#fff;">
+                          <div style="font-size:30px;font-weight:700;letter-spacing:1px;">LUANY</div>
+                          <div style="font-size:12px;letter-spacing:2px;margin-top:4px;">VERIFICACIÓN EN DOS PASOS</div>
+                        </td></tr>
+                        <tr><td style="padding:34px 32px 12px;text-align:center;">
+                          <h1 style="margin:0 0 12px;color:#210D49;font-size:24px;">Tu código de verificación</h1>
+                          <p style="margin:0;color:#625574;font-size:16px;line-height:25px;">Hola <strong style="color:#241442;">%s</strong>, usa este código para completar tu inicio de sesión.</p>
+                        </td></tr>
+                        <tr><td align="center" style="padding:24px 32px;">
+                          <div style="display:inline-block;padding:18px 36px;background:#F7F3FF;border:2px solid #873CF0;border-radius:14px;font-family:Consolas,'Courier New',monospace;font-size:36px;font-weight:700;letter-spacing:10px;color:#873CF0;">%s</div>
+                        </td></tr>
+                        <tr><td style="padding:0 32px 28px;">
+                          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%%"
+                            style="background:#FFF7ED;border:1px solid #FED7AA;border-radius:10px;">
+                            <tr><td style="padding:14px 17px;color:#7C4215;font-size:14px;line-height:22px;">
+                              <strong>Importante:</strong> este código es válido durante <strong>5 minutos</strong> y solo puede usarse una vez. Si no solicitaste este código, ignora este mensaje.
+                            </td></tr>
+                          </table>
+                        </td></tr>
+                        <tr><td align="center" style="padding:18px 24px;border-top:1px solid #F0EAF8;color:#81758F;font-size:12px;">
+                          Este es un mensaje automático de LUANY. Por favor, no respondas a este correo.
+                        </td></tr>
+                      </table>
+                    </td></tr>
+                  </table>
+                </body></html>
+                """.formatted(escaparHtml(nombre), escaparHtml(codigo));
+
+        Map<String, Object> solicitud = Map.of(
+                "sender", remitente(),
+                "to", List.of(Map.of("email", destinatario)),
+                "subject", "Tu código de verificación LUANY",
+                "textContent", contenidoTexto,
+                "htmlContent", contenidoHtml);
+
+        try {
+            enviar(solicitud);
+        } catch (RestClientException exception) {
+            LOGGER.error("Falló el envío del código OTP mediante Brevo.");
+            throw new CorreoEnvioException();
+        }
+    }
+
     public void enviarAlertaStock(List<AlertaStock> alertas, List<String> destinatarios) {
         if (!configuracionCompleta()) {
             throw new CorreoAlertaStockException();
@@ -377,7 +467,7 @@ public class CorreoService {
                     .append("\\n");
         }
         contenidoTexto.append("\\nIngresa al sistema LUANY para revisar el inventario.\\n")
-                .append(URL_ACCESO)
+                .append(urlAcceso)
                 .append("\\n\\nEste es un mensaje automático de LUANY.");
 
         String filasHtml = alertas.stream()
@@ -440,7 +530,7 @@ public class CorreoService {
                     </td></tr>
                   </table>
                 </body></html>
-                """.formatted(alertas.size(), filasHtml, URL_ACCESO);
+                """.formatted(alertas.size(), filasHtml, urlAcceso);
 
         List<Map<String, String>> destinatariosCorreo = destinatarios.stream()
                 .filter(email -> email != null && !email.isBlank())

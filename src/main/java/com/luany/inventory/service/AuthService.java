@@ -5,6 +5,7 @@ import com.luany.inventory.repository.UsuarioRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +36,8 @@ public class AuthService {
     private final IntentosAutenticacionService intentosAutenticacionService;
     private final SeguridadService seguridadService;
     private final BloqueoIpService bloqueoIpService;
+    private final OtpService otpService;
+    private final SessionRegistry sessionRegistry;
 
     @Autowired
     public AuthService(
@@ -45,7 +48,9 @@ public class AuthService {
             NotificacionTrasCommit notificacionTrasCommit,
             IntentosAutenticacionService intentosAutenticacionService,
             SeguridadService seguridadService,
-            BloqueoIpService bloqueoIpService) {
+            BloqueoIpService bloqueoIpService,
+            OtpService otpService,
+            SessionRegistry sessionRegistry) {
         this.usuarioRepository = usuarioRepository;
         this.passwordEncoder = passwordEncoder;
         this.correoService = correoService;
@@ -54,27 +59,8 @@ public class AuthService {
         this.intentosAutenticacionService = intentosAutenticacionService;
         this.seguridadService = seguridadService;
         this.bloqueoIpService = bloqueoIpService;
-    }
-
-    public AuthService(
-            UsuarioRepository usuarioRepository,
-            PasswordEncoder passwordEncoder,
-            CorreoService correoService,
-            JdbcTemplate jdbcTemplate,
-            NotificacionTrasCommit notificacionTrasCommit) {
-        this(usuarioRepository, passwordEncoder, correoService, jdbcTemplate,
-                notificacionTrasCommit, null, null, null);
-    }
-
-    public AuthService(
-            UsuarioRepository usuarioRepository,
-            PasswordEncoder passwordEncoder,
-            CorreoService correoService,
-            JdbcTemplate jdbcTemplate,
-            NotificacionTrasCommit notificacionTrasCommit,
-            IntentosAutenticacionService intentosAutenticacionService) {
-        this(usuarioRepository, passwordEncoder, correoService, jdbcTemplate,
-                notificacionTrasCommit, intentosAutenticacionService, null, null);
+        this.otpService = otpService;
+        this.sessionRegistry = sessionRegistry;
     }
 
     @Transactional(readOnly = true)
@@ -157,19 +143,21 @@ public class AuthService {
         return resultado;
     }
 
-    public UsuarioResponse iniciarSesion(LoginRequest request) {
-        return iniciarSesion(request, null);
-    }
-
-    public UsuarioResponse iniciarSesion(LoginRequest request, String ip) {
+    /**
+     * Valida credenciales para el primer paso del 2FA.
+     * No crea sesión autenticada; solo devuelve el usuario si las credenciales son correctas.
+     * El controlador debe generar y enviar el OTP tras llamar a este método.
+     */
+    @Transactional
+    public Usuario iniciarVerificacionOtp(LoginRequest request, String authFlujoId, String ip) {
         String email = request.getEmail().trim().toLowerCase(Locale.ROOT);
-        // Verificar bloqueo por IP persistente (multi-instancia)
         if (bloqueoIpService != null) {
             bloqueoIpService.verificar(ip);
         }
         if (intentosAutenticacionService != null) {
             intentosAutenticacionService.verificarLogin(email, ip);
         }
+        Usuario usuario = usuarioRepository.buscarPorEmailParaActualizar(email).orElse(null);
         if (seguridadService != null) {
             String bloqueo = seguridadService.verificarBloqueo(email);
             if (bloqueo != null) {
@@ -178,13 +166,10 @@ public class AuthService {
                 throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, bloqueo);
             }
         }
-
-        Usuario usuario = usuarioRepository.buscarPorEmail(email)
-                .orElse(null);
-        boolean credencialesValidas = usuario != null
+        boolean validas = usuario != null
                 && passwordEncoder.matches(request.getPassword(), usuario.getPassword())
                 && !"INACTIVO".equalsIgnoreCase(usuario.getEstado());
-        if (!credencialesValidas) {
+        if (!validas) {
             if (intentosAutenticacionService != null) {
                 intentosAutenticacionService.registrarLoginFallido(email, ip);
             }
@@ -194,13 +179,52 @@ public class AuthService {
             throw new ResponseStatusException(
                     HttpStatus.UNAUTHORIZED, "Correo o contraseña incorrectos.");
         }
+
+        otpService.generarYPersistir(usuario, authFlujoId, ip,
+                (usuarioOtp, codigo) ->
+                        correoService.enviarOtp(
+                                usuarioOtp.getEmail(), usuarioOtp.getNombre(), codigo));
+        return usuario;
+    }
+
+    public void registrarEnvioOtpFallido(String email, String authFlujoId, String ip) {
+        Usuario usuario = usuarioRepository.buscarPorEmail(email.trim().toLowerCase(Locale.ROOT))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.UNAUTHORIZED, "No se pudo registrar el envío del código."));
+        otpService.registrarEnvioFallido(usuario, authFlujoId, ip);
+    }
+
+    public void registrarAutenticacionCompleta(String email, String ip) {
         if (intentosAutenticacionService != null) {
-            intentosAutenticacionService.registrarLoginExitoso(email);
+            SesionesAutenticadas.despuesDelCommit(
+                    () -> intentosAutenticacionService.registrarLoginExitoso(email));
         }
         if (seguridadService != null) {
             seguridadService.registrarExitoso(email, ip);
         }
-        return aRespuesta(usuario);
+    }
+
+    public void registrarFalloOtp(String email, String ip) {
+        if (seguridadService != null) {
+            seguridadService.registrarFalloOtp(email, ip);
+        }
+    }
+
+    public void validarAccesoSegundoFactor(String email, String ip) {
+        if (bloqueoIpService != null) {
+            bloqueoIpService.verificar(ip);
+        }
+        if (intentosAutenticacionService != null) {
+            intentosAutenticacionService.verificarLogin(email, ip);
+        }
+        if (seguridadService != null) {
+            String bloqueo = seguridadService.verificarBloqueo(email);
+            if (bloqueo != null) {
+                seguridadService.registrarAuditoria(email, "LOGIN_2FA_RECHAZADO",
+                        "BLOQUEADO", ip, bloqueo);
+                throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, bloqueo);
+            }
+        }
     }
 
     @Transactional(readOnly = true)
@@ -219,7 +243,13 @@ public class AuthService {
     }
     @Transactional
     public UsuarioResponse cambiarPassword(String email, CambioPasswordRequest request) {
-        Usuario usuario = usuarioRepository.buscarPorEmail(email)
+        return cambiarPassword(email, request, null);
+    }
+
+    @Transactional
+    public UsuarioResponse cambiarPassword(
+            String email, CambioPasswordRequest request, String sessionIdExceptuado) {
+        Usuario usuario = usuarioRepository.buscarPorEmailParaActualizar(email)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED, "La sesión ya no es válida"));
 
@@ -249,10 +279,13 @@ public class AuthService {
         usuario.setPassword(passwordEncoder.encode(nuevaPassword));
         usuario.setDebeCambiarPassword(false);
         usuarioRepository.save(usuario);
+        otpService.invalidarPendientes(usuario);
         if (seguridadService != null) {
             seguridadService.registrarAuditoria(email, "CAMBIO_PASSWORD",
                     "EXITOSO", null, "Contraseña cambiada desde la cuenta");
         }
+        SesionesAutenticadas.expirarDespuesDelCommit(
+                sessionRegistry, email, sessionIdExceptuado);
 
         return aRespuesta(usuario);
     }

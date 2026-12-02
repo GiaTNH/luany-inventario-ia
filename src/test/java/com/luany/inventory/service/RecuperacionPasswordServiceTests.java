@@ -52,6 +52,9 @@ class RecuperacionPasswordServiceTests {
     @Mock
     private SessionRegistry sessionRegistry;
 
+    @Mock
+    private OtpService otpService;
+
     private PasswordEncoder passwordEncoder;
     private RecuperacionPasswordService service;
     private RecuperacionPasswordSolicitudProcessor processor;
@@ -63,7 +66,8 @@ class RecuperacionPasswordServiceTests {
                 .thenReturn(java.util.List.of());
         service = new RecuperacionPasswordService(
                 usuarioRepository, tokenRepository, passwordEncoder, solicitudProcessor, sessionRegistry,
-                new IntentosAutenticacionService(Clock.system(ZoneId.of("America/Lima"))));
+                new IntentosAutenticacionService(Clock.system(ZoneId.of("America/Lima"))),
+                null, otpService);
         processor = new RecuperacionPasswordSolicitudProcessor(tokenService, correoService);
     }
 
@@ -159,6 +163,8 @@ class RecuperacionPasswordServiceTests {
         Usuario usuario = usuarioActivo();
         usuario.setPassword(passwordEncoder.encode("ContrasenaAnterior2026!"));
         usuario.setDebeCambiarPassword(true);
+        when(usuarioRepository.buscarPorIdParaActualizar(usuario.getId()))
+                .thenReturn(Optional.of(usuario));
         RecuperacionPasswordToken token = token(tokenPlano, usuario, LocalDateTime.now(ZoneOffset.UTC).plusMinutes(5));
         when(tokenRepository.findByTokenHashAndUtilizadoEnIsNull(hash(tokenPlano)))
                 .thenReturn(Optional.of(token));
@@ -173,17 +179,22 @@ class RecuperacionPasswordServiceTests {
         assertNotEquals(request.getNuevaPassword(), usuario.getPassword());
         assertFalse(usuario.isDebeCambiarPassword());
         verify(usuarioRepository).save(usuario);
+        verify(otpService).invalidarPendientes(usuario);
     }
 
     @Test
     void restablecimientoExpiraLasSesionesRegistradasDelUsuario() throws Exception {
         String tokenPlano = "token-para-invalidar-sesiones";
         Usuario usuario = usuarioActivo();
+        when(usuarioRepository.buscarPorIdParaActualizar(usuario.getId()))
+                .thenReturn(Optional.of(usuario));
         RecuperacionPasswordToken token = token(
                 tokenPlano, usuario, LocalDateTime.now(ZoneOffset.UTC).plusMinutes(5));
         SessionInformation session = mock(SessionInformation.class);
+        when(session.getSessionId()).thenReturn("session-id");
         when(sessionRegistry.getAllSessions("ana@luany.com", false))
                 .thenReturn(java.util.List.of(session));
+        when(sessionRegistry.getSessionInformation("session-id")).thenReturn(session);
         when(tokenRepository.findByTokenHashAndUtilizadoEnIsNull(hash(tokenPlano)))
                 .thenReturn(Optional.of(token));
         when(tokenRepository.consumirSiVigente(eq(hash(tokenPlano)), any(LocalDateTime.class)))
@@ -205,6 +216,7 @@ class RecuperacionPasswordServiceTests {
                 () -> service.restablecerPassword(restablecer(tokenPlano, "NuevaClaveSegura2026!")));
         verify(tokenRepository, never()).consumirSiVigente(any(), any());
         verify(usuarioRepository, never()).save(any());
+        verifyNoInteractions(otpService);
 
         when(tokenRepository.findByTokenHashAndUtilizadoEnIsNull(hash("usado")))
                 .thenReturn(Optional.empty());
@@ -215,8 +227,11 @@ class RecuperacionPasswordServiceTests {
     @Test
     void tokenNoPuedeConsumirseSiLaActualizacionAtomicaNoAfectaUnaFila() throws Exception {
         String tokenPlano = "token-consumido-en-carrera";
+        Usuario usuario = usuarioActivo();
+        when(usuarioRepository.buscarPorIdParaActualizar(usuario.getId()))
+                .thenReturn(Optional.of(usuario));
         when(tokenRepository.findByTokenHashAndUtilizadoEnIsNull(hash(tokenPlano)))
-                .thenReturn(Optional.of(token(tokenPlano, usuarioActivo(),
+                .thenReturn(Optional.of(token(tokenPlano, usuario,
                         LocalDateTime.now(ZoneOffset.UTC).plusMinutes(5))));
         when(tokenRepository.consumirSiVigente(eq(hash(tokenPlano)), any(LocalDateTime.class)))
                 .thenReturn(0);

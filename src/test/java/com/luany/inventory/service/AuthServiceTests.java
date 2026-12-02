@@ -18,6 +18,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -42,6 +43,12 @@ class AuthServiceTests {
     @Mock
     private JdbcTemplate jdbcTemplate;
 
+    @Mock
+    private OtpService otpService;
+
+    @Mock
+    private SessionRegistry sessionRegistry;
+
     private PasswordEncoder passwordEncoder;
     private AuthService authService;
 
@@ -49,9 +56,11 @@ class AuthServiceTests {
     void setUp() {
         passwordEncoder = new BCryptPasswordEncoder();
         TransactionSynchronizationManager.initSynchronization();
+        lenient().when(sessionRegistry.getAllSessions(any(), anyBoolean())).thenReturn(java.util.List.of());
         authService = new AuthService(
                 usuarioRepository, passwordEncoder, correoService, jdbcTemplate, new NotificacionTrasCommit(),
-                new IntentosAutenticacionService(Clock.system(ZoneId.of("America/Lima"))));
+                new IntentosAutenticacionService(Clock.system(ZoneId.of("America/Lima"))),
+                null, null, otpService, sessionRegistry);
     }
 
     @AfterEach
@@ -170,7 +179,8 @@ class AuthServiceTests {
     @Test
     void cambioPasswordGuardaHashYActualizaLaBandera() {
         Usuario usuario = usuarioConPasswordTemporal("temporal-segura");
-        when(usuarioRepository.buscarPorEmail("empleado@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CambioPasswordRequest request = new CambioPasswordRequest();
@@ -188,13 +198,15 @@ class AuthServiceTests {
         assertFalse(guardado.isDebeCambiarPassword());
         assertFalse(respuesta.debeCambiarPassword());
         assertEquals("EMPLEADO", respuesta.rol());
+        verify(otpService).invalidarPendientes(usuario);
     }
 
     @Test
     void cambioPasswordNoPermiteReutilizarLaPasswordActual() {
         String passwordActual = "UnaTemporalSegura2026!";
         Usuario usuario = usuarioConPasswordTemporal(passwordActual);
-        when(usuarioRepository.buscarPorEmail("empleado@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
 
         CambioPasswordRequest request = new CambioPasswordRequest();
         request.setNuevaPassword(passwordActual);
@@ -210,7 +222,8 @@ class AuthServiceTests {
         String passwordActual = "ContrasenaActual2026!";
         Usuario usuario = usuarioConPasswordTemporal(passwordActual);
         usuario.setDebeCambiarPassword(false);
-        when(usuarioRepository.buscarPorEmail("empleado@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
         when(usuarioRepository.save(any(Usuario.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         CambioPasswordRequest request = new CambioPasswordRequest();
@@ -229,7 +242,8 @@ class AuthServiceTests {
     void usuarioAutenticadoNoPuedeActualizarPasswordConPasswordActualIncorrecta() {
         Usuario usuario = usuarioConPasswordTemporal("ContrasenaActual2026!");
         usuario.setDebeCambiarPassword(false);
-        when(usuarioRepository.buscarPorEmail("empleado@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
 
         CambioPasswordRequest request = new CambioPasswordRequest();
         request.setPasswordActual("ClaveIncorrecta2026!");
@@ -242,6 +256,7 @@ class AuthServiceTests {
 
         assertEquals("La contraseña actual es incorrecta", error.getMessage());
         verify(usuarioRepository, never()).save(any());
+        verifyNoInteractions(otpService);
     }
 
     @Test
@@ -249,7 +264,8 @@ class AuthServiceTests {
         String passwordActual = "ContrasenaActual2026!";
         Usuario usuario = usuarioConPasswordTemporal(passwordActual);
         usuario.setDebeCambiarPassword(false);
-        when(usuarioRepository.buscarPorEmail("empleado@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
 
         CambioPasswordRequest request = new CambioPasswordRequest();
         request.setPasswordActual(passwordActual);
@@ -267,7 +283,8 @@ class AuthServiceTests {
     @Test
     void cambioPasswordRechazaConfirmacionDistinta() {
         Usuario usuario = usuarioConPasswordTemporal("temporal-segura");
-        when(usuarioRepository.buscarPorEmail("empleado@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
 
         CambioPasswordRequest request = new CambioPasswordRequest();
         request.setNuevaPassword("NuevaClaveSegura2026!");
@@ -281,7 +298,8 @@ class AuthServiceTests {
     @Test
     void cambioPasswordRechazaNuevaPasswordSobreLimiteUtf8DeBcrypt() {
         Usuario usuario = usuarioConPasswordTemporal("temporal-segura");
-        when(usuarioRepository.buscarPorEmail("empleado@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
 
         CambioPasswordRequest request = new CambioPasswordRequest();
         request.setNuevaPassword("á".repeat(37));
@@ -293,66 +311,75 @@ class AuthServiceTests {
     }
 
     @Test
-    void loginYConsultaDeSesionDevuelvenEstadoPersistido() {
+    void primerPasoYConsultaDeSesionDevuelvenEstadoPersistido() {
         Usuario usuario = usuarioConPasswordTemporal("temporal-segura");
-        when(usuarioRepository.buscarPorEmail("empleado@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmail("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
 
         LoginRequest login = new LoginRequest();
         login.setEmail("empleado@luany.com");
         login.setPassword("temporal-segura");
 
-        assertTrue(authService.iniciarSesion(login).debeCambiarPassword());
+        assertTrue(authService.iniciarVerificacionOtp(login, "flujo-1", null).isDebeCambiarPassword());
         assertTrue(authService.obtenerUsuarioAutenticado("empleado@luany.com").debeCambiarPassword());
+        verify(otpService).generarYPersistir(eq(usuario), eq("flujo-1"), isNull(), any());
     }
 
     @Test
-    void usuarioInactivoNoPuedeIniciarSesionAunqueLaPasswordSeaCorrecta() {
+    void usuarioInactivoNoPuedeValidarElPrimerPasoAunqueLaPasswordSeaCorrecta() {
         Usuario usuario = usuarioConPasswordTemporal("temporal-segura");
         usuario.setEstado("INACTIVO");
-        when(usuarioRepository.buscarPorEmail("empleado@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
 
         LoginRequest login = new LoginRequest();
         login.setEmail("empleado@luany.com");
         login.setPassword("temporal-segura");
 
         ResponseStatusException error = assertThrows(
-                ResponseStatusException.class, () -> authService.iniciarSesion(login));
+                ResponseStatusException.class,
+                () -> authService.iniciarVerificacionOtp(login, "flujo-1", null));
 
         assertEquals(HttpStatus.UNAUTHORIZED, error.getStatusCode());
     }
 
     @Test
     void bloqueaElInicioDeSesionDespuesDeCincoIntentosFallidos() {
-        when(usuarioRepository.buscarPorEmail("bloqueo@luany.com")).thenReturn(Optional.empty());
+        when(usuarioRepository.buscarPorEmailParaActualizar("bloqueo@luany.com"))
+                .thenReturn(Optional.empty());
         LoginRequest login = new LoginRequest();
         login.setEmail("bloqueo@luany.com");
         login.setPassword("Incorrecta2026!");
 
         for (int intento = 0; intento < 5; intento++) {
             ResponseStatusException error = assertThrows(
-                    ResponseStatusException.class, () -> authService.iniciarSesion(login, "192.0.2.10"));
+                    ResponseStatusException.class,
+                    () -> authService.iniciarVerificacionOtp(login, "flujo-1", "192.0.2.10"));
             assertEquals(HttpStatus.UNAUTHORIZED, error.getStatusCode());
         }
 
         ResponseStatusException bloqueado = assertThrows(
-                ResponseStatusException.class, () -> authService.iniciarSesion(login, "192.0.2.10"));
+                ResponseStatusException.class,
+                () -> authService.iniciarVerificacionOtp(login, "flujo-1", "192.0.2.10"));
         assertEquals(HttpStatus.TOO_MANY_REQUESTS, bloqueado.getStatusCode());
-        verify(usuarioRepository, times(5)).buscarPorEmail("bloqueo@luany.com");
+        verify(usuarioRepository, times(5)).buscarPorEmailParaActualizar("bloqueo@luany.com");
     }
 
     @Test
-    void loginExitosoNoEliminaElRegistroDeIntentosPorIp() {
+    void inicioDeVerificacionGeneraOtpSinCompletarAutenticacion() {
         Usuario usuario = usuarioConPasswordTemporal("temporal-segura");
-        when(usuarioRepository.buscarPorEmail("empleado@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmail("empleado@luany.com"))
+                .thenReturn(Optional.of(usuario));
 
         LoginRequest login = new LoginRequest();
         login.setEmail("empleado@luany.com");
         login.setPassword("temporal-segura");
 
-        // El login exitoso no debe lanzar excepción
-        assertDoesNotThrow(() -> authService.iniciarSesion(login, "192.0.2.10"));
-        // IntentosAutenticacionService (en memoria) no expone limpiar(); verificamos
-        // que el login no falla y que el usuario sigue siendo consultable
+        assertDoesNotThrow(() -> authService.iniciarVerificacionOtp(login, "flujo-1", "192.0.2.10"));
         assertNotNull(authService.obtenerUsuarioAutenticado("empleado@luany.com"));
     }
 

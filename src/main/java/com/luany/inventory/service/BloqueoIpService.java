@@ -28,7 +28,7 @@ public class BloqueoIpService {
     /**
      * Verifica si la IP está bloqueada. Lanza HTTP 429 si lo está.
      */
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, noRollbackFor = ResponseStatusException.class)
     public void verificar(String ip) {
         if (ip == null || ip.isBlank()) return;
         LocalDateTime ahora = LocalDateTime.now(clock);

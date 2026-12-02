@@ -66,6 +66,7 @@ class RecuperacionPasswordTokenServiceTests {
         assertEquals(30, java.time.Duration.between(
                 guardado.getCreadoEn(), guardado.getExpiraEn()).toMinutes());
         assertEquals(guardado.getTokenHash(), solicitud.tokenHash());
+        assertTrue(solicitud.enlace().startsWith("http://localhost:8080/#restablecer?token="));
     }
 
     @Test

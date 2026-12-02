@@ -41,6 +41,30 @@ public class SeguridadService {
 
     @Transactional
     public ResultadoLogin registrarFallido(String identificador, String ip) {
+        return registrarFallido(
+                identificador,
+                ip,
+                "LOGIN_FALLIDO",
+                "Credenciales incorrectas o cuenta inexistente",
+                "Inicio de sesión rechazado");
+    }
+
+    @Transactional
+    public ResultadoLogin registrarFalloOtp(String identificador, String ip) {
+        return registrarFallido(
+                identificador,
+                ip,
+                "OTP_RECHAZADO",
+                "Código OTP incorrecto",
+                "Verificación OTP rechazada");
+    }
+
+    private ResultadoLogin registrarFallido(
+            String identificador,
+            String ip,
+            String tipoAuditoria,
+            String descripcionIntento,
+            String descripcionAuditoria) {
         LocalDateTime ahora = LocalDateTime.now(clock);
         Usuario usuario = usuarioRepository.buscarPorEmail(identificador).orElse(null);
         IntentoSeguridad intento = new IntentoSeguridad();
@@ -50,11 +74,11 @@ public class SeguridadService {
         intento.setTipo("LOGIN");
         intento.setResultado("FALLIDO");
         intento.setFecha(ahora);
-        intento.setDescripcion("Credenciales incorrectas o cuenta inexistente");
+        intento.setDescripcion(descripcionIntento);
         intentoRepository.save(intento);
 
         registrarAuditoria(usuario == null ? normalizar(identificador) : usuario.getEmail(),
-                "LOGIN_FALLIDO", "FALLIDO", ip, "Inicio de sesión rechazado");
+                tipoAuditoria, "FALLIDO", ip, descripcionAuditoria);
 
         long cuenta = intentoRepository.countByIdentificadorIgnoreCaseAndResultadoAndFechaAfter(
                 normalizar(identificador), "FALLIDO", ahora.minusMinutes(ventanaMinutos));

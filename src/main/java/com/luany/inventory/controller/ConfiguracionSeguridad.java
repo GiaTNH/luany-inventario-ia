@@ -77,12 +77,21 @@ public class ConfiguracionSeguridad {
                         .csrfTokenRequestHandler(csrfHandler))
                 .authorizeHttpRequests(authorize -> authorize
                         .requestMatchers(
+                                "/",
+                                "/index.html",
                                 "/api/auth/csrf",
                                 "/api/auth/login",
+                                "/api/auth/otp/verificar",
+                                "/api/auth/otp/reenviar",
+                                "/api/auth/otp/cancelar",
+                                "/api/auth/otp/pendiente",
                                 "/api/auth/registro-inicial/disponible",
                                 "/api/auth/solicitar-recuperacion",
                                 "/api/auth/restablecer-password")
                         .permitAll()
+                        .requestMatchers("/cambiar-password.html")
+                        .hasAnyAuthority("PASSWORD_CHANGE_REQUIRED", "ROLE_ADMIN", "ROLE_EMPLEADO")
+                        .requestMatchers("/*.html").hasAnyRole("ADMIN", "EMPLEADO")
                         .requestMatchers(HttpMethod.POST, "/api/auth/registro-inicial").permitAll()
                         .requestMatchers("/api/auth/me").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/auth/cambiar-password")
@@ -92,7 +101,8 @@ public class ConfiguracionSeguridad {
                         .requestMatchers("/api/usuarios", "/api/usuarios/**").hasRole("ADMIN")
                         .requestMatchers("/api/seguridad", "/api/seguridad/**").hasRole("ADMIN")
                         .requestMatchers("/api/**").hasAnyRole("ADMIN", "EMPLEADO")
-                        .anyRequest().permitAll())
+                        .requestMatchers("/css/**", "/img/**", "/js/**").permitAll()
+                        .anyRequest().denyAll())
                 .sessionManagement(session -> session
                         .maximumSessions(MAX_SESIONES_POR_USUARIO)
                         .maxSessionsPreventsLogin(false)
@@ -167,9 +177,7 @@ public class ConfiguracionSeguridad {
                 .map(String::trim)
                 .filter(origen -> !origen.isBlank())
                 .toList();
-        if (origenes.isEmpty()) {
-            configuracion.addAllowedOriginPattern("http://localhost:*");
-        } else {
+        if (!origenes.isEmpty()) {
             configuracion.setAllowedOrigins(origenes);
         }
         configuracion.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));

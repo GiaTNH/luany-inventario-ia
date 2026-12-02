@@ -77,6 +77,25 @@ class SeguridadServiceTests {
     }
 
     @Test
+    void falloOtpRegistraUnaSolaFallaDeAutenticacionYActualizaElBloqueoIp() {
+        when(usuarioRepository.buscarPorEmail("ana@luany.com")).thenReturn(Optional.of(usuario));
+        when(intentoRepository.countByIdentificadorIgnoreCaseAndResultadoAndFechaAfter(
+                eq("ana@luany.com"), eq("FALLIDO"), any())).thenReturn(1L);
+        when(intentoRepository.countByIpAndTipoAndResultadoAndFechaAfter(
+                eq("192.0.2.20"), eq("LOGIN"), eq("FALLIDO"), any())).thenReturn(1L);
+
+        seguridadService.registrarFalloOtp("ana@luany.com", "192.0.2.20");
+
+        verify(intentoRepository).save(argThat(intento ->
+                "LOGIN".equals(intento.getTipo())
+                        && "FALLIDO".equals(intento.getResultado())
+                        && "Código OTP incorrecto".equals(intento.getDescripcion())));
+        verify(auditoriaRepository).save(argThat(auditoria ->
+                "OTP_RECHAZADO".equals(auditoria.getTipoEvento())));
+        verify(bloqueoIpService, times(1)).registrarFallido("192.0.2.20");
+    }
+
+    @Test
     void alQuintoIntentoBloqueaTemporalmenteLaCuenta() {
         when(usuarioRepository.buscarPorEmail("ana@luany.com")).thenReturn(Optional.of(usuario));
         when(usuarioRepository.buscarPorIdParaActualizar(1L)).thenReturn(Optional.of(usuario));

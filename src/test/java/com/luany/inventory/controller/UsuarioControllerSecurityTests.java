@@ -7,12 +7,16 @@ import com.luany.inventory.model.UsuarioGestionResponse;
 import com.luany.inventory.model.ResultadoNotificacion;
 import com.luany.inventory.model.RegistroInicialRequest;
 import com.luany.inventory.model.UsuarioResponse;
+import com.luany.inventory.model.Usuario;
 import com.luany.inventory.model.Producto;
 import com.luany.inventory.service.ProductoService;
 import com.luany.inventory.service.AuthService;
 import com.luany.inventory.service.CorreoEnvioException;
+import com.luany.inventory.service.CorreoService;
+import com.luany.inventory.service.OtpService;
 import com.luany.inventory.service.RecuperacionPasswordService;
 import com.luany.inventory.service.UsuarioGestionService;
+import com.luany.inventory.repository.UsuarioRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -20,16 +24,20 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.server.ResponseStatusException;
 import org.mockito.ArgumentCaptor;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -43,6 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(controllers = {AuthController.class, UsuarioController.class, ProductoController.class})
 @Import({ConfiguracionSeguridad.class, ManejadorErrores.class})
+@TestPropertySource(properties = "security.cors.allowed-origins=")
 class UsuarioControllerSecurityTests {
 
     @Autowired
@@ -51,8 +60,20 @@ class UsuarioControllerSecurityTests {
     @Autowired
     private SessionRegistry sessionRegistry;
 
+    @Autowired
+    private CorsConfigurationSource corsConfigurationSource;
+
     @MockitoBean
     private AuthService authService;
+
+    @MockitoBean
+    private OtpService otpService;
+
+    @MockitoBean
+    private CorreoService correoService;
+
+    @MockitoBean
+    private UsuarioRepository usuarioRepository;
 
     @MockitoBean
     private RecuperacionPasswordService recuperacionPasswordService;
@@ -62,6 +83,31 @@ class UsuarioControllerSecurityTests {
 
     @MockitoBean
     private UsuarioGestionService usuarioGestionService;
+
+    @Test
+    void corsNoPermiteOrigenesLocalesArbitrariosPorDefecto() {
+        MockHttpServletRequest request =
+                new MockHttpServletRequest("GET", "/api/auth/me");
+        var cors = corsConfigurationSource.getCorsConfiguration(request);
+
+        org.junit.jupiter.api.Assertions.assertNotNull(cors);
+        org.junit.jupiter.api.Assertions.assertNull(cors.checkOrigin("http://localhost:3000"));
+    }
+
+    @Test
+    void loginDesdeSesionAutenticadaDebeCerrarLaSesionAntesDeIniciarOtroReto() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .with(user("admin@luany.com").roles("ADMIN"))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"otra@luany.com\",\"password\":\"secreta\"}"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value(
+                        "Cierra la sesión actual antes de iniciar otro proceso."));
+
+        verify(authService, never()).iniciarVerificacionOtp(any(), anyString(), anyString());
+        verifyNoInteractions(otpService, correoService);
+    }
 
     @Test
     void endpointCsrfEntregaTokenDeSesionAceptadoPorElLogin() throws Exception {
@@ -75,18 +121,30 @@ class UsuarioControllerSecurityTests {
         String header = extraer(cuerpoCsrf, "headerName");
         String token = extraer(cuerpoCsrf, "token");
         MockHttpSession session = (MockHttpSession) resultado.getRequest().getSession(false);
-        when(authService.iniciarSesion(any(), any())).thenReturn(
-                usuario("ADMIN", false));
+        prepararInicioSesionOtp("ADMIN", false);
 
-        mockMvc.perform(post("/api/auth/login")
+        MvcResult inicio = mockMvc.perform(post("/api/auth/login")
                         .session(session)
                         .header(header, token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"prueba@luany.com\",\"password\":\"secreta\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.debeCambiarPassword").value(false));
+                .andExpect(jsonPath("$.correoEnmascarado").exists())
+                .andExpect(jsonPath("$.codigo").doesNotExist())
+                .andReturn();
+        MockHttpSession sesionPendiente =
+                (MockHttpSession) inicio.getRequest().getSession(false);
+        MvcResult verificacion = mockMvc.perform(post("/api/auth/otp/verificar")
+                        .session(sesionPendiente)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"codigo\":\"123456\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.debeCambiarPassword").value(false))
+                .andReturn();
         org.junit.jupiter.api.Assertions.assertNotNull(
-                sessionRegistry.getSessionInformation(session.getId()));
+                sessionRegistry.getSessionInformation(
+                        verificacion.getRequest().getSession(false).getId()));
     }
 
     @Test
@@ -98,6 +156,22 @@ class UsuarioControllerSecurityTests {
                 .andExpect(jsonPath("$.disponible").value(true));
 
         verify(authService).registroInicialDisponible();
+    }
+
+    @Test
+    void endpointsOtpNoPermitenVerificarNiReenviarSinRetoEnSesion() throws Exception {
+        mockMvc.perform(post("/api/auth/otp/verificar")
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"codigo\":\"123456\"}"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/auth/otp/reenviar")
+                        .with(csrf()))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/auth/otp/pendiente"))
+                .andExpect(status().isNoContent());
+
+        verifyNoInteractions(otpService, correoService, usuarioRepository);
     }
 
     @Test
@@ -430,7 +504,7 @@ class UsuarioControllerSecurityTests {
     @Test
     void empleadoConCambioPendientePuedeCambiarPasswordYUsarLaMismaSesion() throws Exception {
         MockHttpSession session = iniciarSesion("EMPLEADO", true);
-        when(authService.cambiarPassword(eq("prueba@luany.com"), any()))
+        when(authService.cambiarPassword(eq("prueba@luany.com"), any(), any()))
                 .thenReturn(usuario("EMPLEADO", false));
         when(productoService.listar()).thenReturn(java.util.List.of());
 
@@ -447,7 +521,7 @@ class UsuarioControllerSecurityTests {
                 .andExpect(status().isOk())
                 .andExpect(content().json("[]"));
 
-        verify(authService).cambiarPassword(eq("prueba@luany.com"), any());
+        verify(authService).cambiarPassword(eq("prueba@luany.com"), any(), any());
         verify(productoService).listar();
     }
 
@@ -461,13 +535,13 @@ class UsuarioControllerSecurityTests {
                         .content("{\"nuevaPassword\":\"NuevaClaveSegura2026!\",\"confirmarPassword\":\"NuevaClaveSegura2026!\"}"))
                 .andExpect(status().isForbidden());
 
-        verify(authService, never()).cambiarPassword(any(), any());
+        verify(authService, never()).cambiarPassword(any(), any(), any());
     }
 
     @Test
     void empleadoSinCambioPendientePuedeUsarEndpointAutenticadoDeCambio() throws Exception {
         MockHttpSession session = iniciarSesion("EMPLEADO");
-        when(authService.cambiarPassword(eq("prueba@luany.com"), any()))
+        when(authService.cambiarPassword(eq("prueba@luany.com"), any(), any()))
                 .thenReturn(usuario("EMPLEADO", false));
 
         mockMvc.perform(post("/api/auth/cambiar-password")
@@ -478,7 +552,7 @@ class UsuarioControllerSecurityTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.debeCambiarPassword").value(false));
 
-        verify(authService).cambiarPassword(eq("prueba@luany.com"), any());
+        verify(authService).cambiarPassword(eq("prueba@luany.com"), any(), any());
     }
 
     @Test
@@ -492,7 +566,7 @@ class UsuarioControllerSecurityTests {
                         .content("{\"nuevaPassword\":\"corta\",\"confirmarPassword\":\"corta\"}"))
                 .andExpect(status().isBadRequest());
 
-        verify(authService, never()).cambiarPassword(any(), any());
+        verify(authService, never()).cambiarPassword(any(), any(), any());
     }
 
     @Test
@@ -629,16 +703,39 @@ class UsuarioControllerSecurityTests {
     }
 
     private MockHttpSession iniciarSesion(String rol, boolean debeCambiarPassword) throws Exception {
-        when(authService.iniciarSesion(any(), any())).thenReturn(usuario(rol, debeCambiarPassword));
+        prepararInicioSesionOtp(rol, debeCambiarPassword);
 
-        return (MockHttpSession) mockMvc.perform(post("/api/auth/login")
+        MvcResult inicio = mockMvc.perform(post("/api/auth/login")
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"prueba@luany.com\",\"password\":\"secreta\"}"))
                 .andExpect(status().isOk())
-                .andReturn()
-                .getRequest()
-                .getSession(false);
+                .andReturn();
+        MockHttpSession sesionPendiente =
+                (MockHttpSession) inicio.getRequest().getSession(false);
+        MvcResult verificacion = mockMvc.perform(post("/api/auth/otp/verificar")
+                        .session(sesionPendiente)
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"codigo\":\"123456\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        return (MockHttpSession) verificacion.getRequest().getSession(false);
+    }
+
+    private void prepararInicioSesionOtp(String rol, boolean debeCambiarPassword) {
+        Usuario usuario = new Usuario();
+        usuario.setId(1L);
+        usuario.setNombre("Usuario de prueba");
+        usuario.setEmail("prueba@luany.com");
+        usuario.setRol(rol);
+        usuario.setDebeCambiarPassword(debeCambiarPassword);
+        when(authService.iniciarVerificacionOtp(any(), anyString(), anyString())).thenReturn(usuario);
+        when(otpService.obtenerEstado(any(), anyString()))
+                .thenReturn(Optional.of(new OtpService.EstadoOtp(300, 60)));
+        when(usuarioRepository.buscarPorEmail("prueba@luany.com")).thenReturn(Optional.of(usuario));
+        when(usuarioRepository.buscarPorEmailParaActualizar("prueba@luany.com"))
+                .thenReturn(Optional.of(usuario));
     }
 
     private UsuarioResponse usuario(String rol, boolean debeCambiarPassword) {

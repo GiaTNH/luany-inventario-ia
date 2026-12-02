@@ -99,11 +99,13 @@ document.getElementById('form-login').addEventListener('submit', async (e) => {
   etiqueta.textContent = 'Ingresando...';
 
   try {
-    const usuario = await apiPost('/api/auth/login', { email, password });
-    guardarSesion(usuario);
-    window.location.href = usuario.debeCambiarPassword
-      ? '/cambiar-password.html'
-      : '/dashboard.html';
+    const respuesta = await apiPost('/api/auth/login', { email, password });
+    document.getElementById('login-password').value = '';
+    mostrarFormularioOtp(
+      respuesta.correoEnmascarado,
+      respuesta.vigenciaSegundos,
+      respuesta.reenvioEnSegundos,
+    );
   } catch (err) {
     mostrarAvisoApi('login-api-error', err.message);
   } finally {
@@ -116,6 +118,7 @@ document.getElementById('form-login').addEventListener('submit', async (e) => {
 
 const formularioRegistroInicial = document.getElementById('form-registro-inicial');
 const formularioLogin = document.getElementById('form-login');
+const formularioOtp = document.getElementById('form-otp');
 const formularioSolicitudRecuperacion = document.getElementById('form-solicitar-recuperacion');
 const formularioRestablecerPassword = document.getElementById('form-restablecer-password');
 const tituloLogin = document.getElementById('login-bienvenida');
@@ -130,7 +133,7 @@ if (cambioPasswordCompletado || restablecimientoPasswordCompletado) {
 }
 
 function mostrarFormulario(formulario, titulo, subtitulo) {
-  [formularioLogin, formularioRegistroInicial, formularioSolicitudRecuperacion, formularioRestablecerPassword]
+  [formularioLogin, formularioOtp, formularioRegistroInicial, formularioSolicitudRecuperacion, formularioRestablecerPassword]
     .forEach(form => {
       form.classList.remove('activo');
       form.hidden = true;
@@ -140,6 +143,111 @@ function mostrarFormulario(formulario, titulo, subtitulo) {
   tituloLogin.textContent = titulo;
   subtituloLogin.textContent = subtitulo;
 }
+
+let otpVenceEn = 0;
+let otpReenvioDisponibleEn = 0;
+let otpTemporizador = null;
+
+function mostrarFormularioOtp(correoEnmascarado, vigenciaSegundos = 300, reenvioEnSegundos = 60) {
+  mostrarFormulario(
+    formularioOtp,
+    'Verifica tu identidad',
+    'Escribe el código de seis dígitos que enviamos a tu correo',
+  );
+  document.getElementById('otp-destinatario').textContent =
+    correoEnmascarado ? `Enviamos un código a ${correoEnmascarado}.` : 'Ingresa el código enviado a tu correo.';
+  document.getElementById('otp-codigo').value = '';
+  limpiarAvisoApi('otp-api-error');
+  mostrarError('err-otp-codigo', false);
+  otpVenceEn = Date.now() + vigenciaSegundos * 1000;
+  otpReenvioDisponibleEn = Date.now() + reenvioEnSegundos * 1000;
+  actualizarTemporizadorOtp();
+  if (otpTemporizador) window.clearInterval(otpTemporizador);
+  otpTemporizador = window.setInterval(actualizarTemporizadorOtp, 1000);
+  document.getElementById('otp-codigo').focus();
+  document.getElementById('login-admin-note').hidden = true;
+}
+
+function actualizarTemporizadorOtp() {
+  const segundosVigencia = Math.max(0, Math.ceil((otpVenceEn - Date.now()) / 1000));
+  const minutos = Math.floor(segundosVigencia / 60);
+  const segundos = String(segundosVigencia % 60).padStart(2, '0');
+  document.getElementById('otp-vigencia').textContent = segundosVigencia > 0
+    ? `El código vence en ${minutos}:${segundos}.`
+    : 'El código venció. Solicita uno nuevo para continuar.';
+
+  const segundosReenvio = Math.max(0, Math.ceil((otpReenvioDisponibleEn - Date.now()) / 1000));
+  const botonReenviar = document.getElementById('btn-reenviar-otp');
+  botonReenviar.disabled = segundosReenvio > 0;
+  document.getElementById('otp-reenvio-contador').textContent =
+    segundosReenvio > 0 ? `(${segundosReenvio} s)` : '';
+}
+
+formularioOtp.addEventListener('submit', async (evento) => {
+  evento.preventDefault();
+  const codigo = document.getElementById('otp-codigo').value.trim();
+  const codigoValido = /^\d{6}$/.test(codigo);
+  mostrarError('err-otp-codigo', !codigoValido);
+  limpiarAvisoApi('otp-api-error');
+  if (!codigoValido) return;
+
+  const boton = document.getElementById('btn-verificar-otp');
+  const etiqueta = boton.querySelector('.login-button-label');
+  boton.disabled = true;
+  etiqueta.textContent = 'Verificando...';
+  try {
+    const usuario = await apiPost('/api/auth/otp/verificar', { codigo });
+    guardarSesion(usuario);
+    window.location.href = usuario.debeCambiarPassword
+      ? '/cambiar-password.html'
+      : '/dashboard.html';
+  } catch (error) {
+    mostrarAvisoApi('otp-api-error', error.message);
+  } finally {
+    boton.disabled = false;
+    etiqueta.textContent = 'Verificar código';
+  }
+});
+
+document.getElementById('btn-reenviar-otp').addEventListener('click', async () => {
+  const boton = document.getElementById('btn-reenviar-otp');
+  limpiarAvisoApi('otp-api-error');
+  boton.disabled = true;
+  try {
+    const respuesta = await apiPost('/api/auth/otp/reenviar', {});
+    mostrarFormularioOtp(
+      respuesta.correoEnmascarado,
+      respuesta.vigenciaSegundos,
+      respuesta.reenvioEnSegundos,
+    );
+  } catch (error) {
+    try {
+      const estado = await apiGet('/api/auth/otp/pendiente');
+      if (estado) {
+        otpVenceEn = Date.now() + estado.vigenciaSegundos * 1000;
+        otpReenvioDisponibleEn = Date.now() + estado.reenvioEnSegundos * 1000;
+        actualizarTemporizadorOtp();
+      }
+      mostrarAvisoApi('otp-api-error', error.message);
+    } catch (estadoError) {
+      mostrarAvisoApi(
+        'otp-api-error',
+        `${error.message} No se pudo actualizar el estado del código: ${estadoError.message}`,
+      );
+    }
+  }
+});
+
+document.getElementById('btn-volver-login-otp').addEventListener('click', async () => {
+  limpiarAvisoApi('otp-api-error');
+  try {
+    await apiPost('/api/auth/otp/cancelar', {});
+  } catch (error) {
+    mostrarAvisoApi('login-api-error', error.message);
+  }
+  if (otpTemporizador) window.clearInterval(otpTemporizador);
+  mostrarFormularioLogin();
+});
 
 function mostrarFormularioRegistroInicial() {
   mostrarFormulario(
@@ -211,10 +319,7 @@ formularioSolicitudRecuperacion.addEventListener('submit', async (evento) => {
     const respuesta = await apiPost('/api/auth/solicitar-recuperacion', { email });
     const resultado = document.getElementById('recuperacion-resultado');
     resultado.textContent = respuesta.mensaje;
-    resultado.classList.toggle(
-      'login-recovery-result-error',
-      !respuesta.mensaje.startsWith('Enviamos un enlace'),
-    );
+    resultado.classList.remove('login-recovery-result-error');
     resultado.hidden = false;
   } catch (error) {
     mostrarAvisoApi('recuperacion-api-error', error.message);
@@ -351,6 +456,23 @@ async function verificarRegistroInicial() {
   }
 }
 
+async function restaurarVerificacionOtpPendiente() {
+  if (obtenerSesion()) return;
+  try {
+    const pendiente = await apiGet('/api/auth/otp/pendiente');
+    if (pendiente) {
+      mostrarFormularioOtp(
+        pendiente.correoEnmascarado,
+        pendiente.vigenciaSegundos,
+        pendiente.reenvioEnSegundos,
+      );
+    }
+  } catch (error) {
+    mostrarAvisoApi('login-api-error', error.message);
+  }
+}
+
 if (!cargarFlujoRecuperacion()) {
   verificarRegistroInicial();
+  restaurarVerificacionOtpPendiente();
 }

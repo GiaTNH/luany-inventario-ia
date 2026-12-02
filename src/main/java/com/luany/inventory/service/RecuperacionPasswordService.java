@@ -38,6 +38,7 @@ public class RecuperacionPasswordService {
     private final SessionRegistry sessionRegistry;
     private final IntentosAutenticacionService intentosAutenticacionService;
     private final SeguridadService seguridadService;
+    private final OtpService otpService;
 
     @Autowired
     public RecuperacionPasswordService(
@@ -47,7 +48,8 @@ public class RecuperacionPasswordService {
             RecuperacionPasswordSolicitudProcessor solicitudProcessor,
             SessionRegistry sessionRegistry,
             IntentosAutenticacionService intentosAutenticacionService,
-            SeguridadService seguridadService) {
+            SeguridadService seguridadService,
+            OtpService otpService) {
         this.usuarioRepository = usuarioRepository;
         this.tokenRepository = tokenRepository;
         this.passwordEncoder = passwordEncoder;
@@ -55,27 +57,7 @@ public class RecuperacionPasswordService {
         this.sessionRegistry = sessionRegistry;
         this.intentosAutenticacionService = intentosAutenticacionService;
         this.seguridadService = seguridadService;
-    }
-
-    public RecuperacionPasswordService(
-            UsuarioRepository usuarioRepository,
-            RecuperacionPasswordTokenRepository tokenRepository,
-            PasswordEncoder passwordEncoder,
-            RecuperacionPasswordSolicitudProcessor solicitudProcessor,
-            SessionRegistry sessionRegistry) {
-        this(usuarioRepository, tokenRepository, passwordEncoder, solicitudProcessor,
-                sessionRegistry, null, null);
-    }
-
-    public RecuperacionPasswordService(
-            UsuarioRepository usuarioRepository,
-            RecuperacionPasswordTokenRepository tokenRepository,
-            PasswordEncoder passwordEncoder,
-            RecuperacionPasswordSolicitudProcessor solicitudProcessor,
-            SessionRegistry sessionRegistry,
-            IntentosAutenticacionService intentosAutenticacionService) {
-        this(usuarioRepository, tokenRepository, passwordEncoder, solicitudProcessor,
-                sessionRegistry, intentosAutenticacionService, null);
+        this.otpService = otpService;
     }
 
     public String solicitarRecuperacion(SolicitudRecuperacionPasswordRequest request) {
@@ -114,26 +96,29 @@ public class RecuperacionPasswordService {
         PoliticaPassword.validar(nuevaPassword);
 
         String hash = hashToken(request.getToken());
-        LocalDateTime ahora = LocalDateTime.now(ZoneOffset.UTC);
+        LocalDateTime ahoraLectura = LocalDateTime.now(ZoneOffset.UTC);
         RecuperacionPasswordToken token = tokenRepository
                 .findByTokenHashAndUtilizadoEnIsNull(hash)
-                .filter(registro -> registro.getExpiraEn().isAfter(ahora))
+                .filter(registro -> registro.getExpiraEn().isAfter(ahoraLectura))
                 .orElseThrow(RecuperacionPasswordService::tokenInvalido);
 
-        if (tokenRepository.consumirSiVigente(hash, ahora) != 1) {
+        Usuario usuario = usuarioRepository.buscarPorIdParaActualizar(token.getUsuario().getId())
+                .orElseThrow(RecuperacionPasswordService::tokenInvalido);
+        LocalDateTime ahoraConsumo = LocalDateTime.now(ZoneOffset.UTC);
+        if (tokenRepository.consumirSiVigente(hash, ahoraConsumo) != 1) {
             throw tokenInvalido();
         }
 
-        Usuario usuario = token.getUsuario();
         usuario.setPassword(passwordEncoder.encode(nuevaPassword));
         usuario.setDebeCambiarPassword(false);
         usuarioRepository.save(usuario);
-        sessionRegistry.getAllSessions(usuario.getEmail(), false)
-                .forEach(session -> session.expireNow());
+        otpService.invalidarPendientes(usuario);
         if (seguridadService != null) {
             seguridadService.registrarAuditoria(usuario.getEmail(), "PASSWORD_RESTABLECIDA",
                     "EXITOSO", null, "Contraseña restablecida mediante enlace de recuperación");
         }
+        SesionesAutenticadas.expirarDespuesDelCommit(
+                sessionRegistry, usuario.getEmail(), null);
         return "Tu contraseña se actualizó correctamente. Ya puedes iniciar sesión.";
     }
 

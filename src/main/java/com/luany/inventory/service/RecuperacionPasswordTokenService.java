@@ -4,7 +4,8 @@ import com.luany.inventory.model.RecuperacionPasswordToken;
 import com.luany.inventory.model.Usuario;
 import com.luany.inventory.repository.RecuperacionPasswordTokenRepository;
 import com.luany.inventory.repository.UsuarioRepository;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,7 +20,6 @@ import java.util.HexFormat;
 import java.util.Optional;
 
 @Service
-@RequiredArgsConstructor
 public class RecuperacionPasswordTokenService {
 
     private static final int TOKEN_BYTES = 32;
@@ -27,6 +27,23 @@ public class RecuperacionPasswordTokenService {
 
     private final UsuarioRepository usuarioRepository;
     private final RecuperacionPasswordTokenRepository tokenRepository;
+    private final String publicUrl;
+
+    @Autowired
+    public RecuperacionPasswordTokenService(
+            UsuarioRepository usuarioRepository,
+            RecuperacionPasswordTokenRepository tokenRepository,
+            @Value("${luany.public-url:http://localhost:8080}") String publicUrl) {
+        this.usuarioRepository = usuarioRepository;
+        this.tokenRepository = tokenRepository;
+        this.publicUrl = normalizarUrl(publicUrl);
+    }
+
+    RecuperacionPasswordTokenService(
+            UsuarioRepository usuarioRepository,
+            RecuperacionPasswordTokenRepository tokenRepository) {
+        this(usuarioRepository, tokenRepository, "http://localhost:8080");
+    }
 
     @Transactional
     public Optional<SolicitudCorreo> crearSolicitud(String email) {
@@ -56,8 +73,15 @@ public class RecuperacionPasswordTokenService {
         registro.setExpiraEn(ahora.plusMinutes(30));
         tokenRepository.saveAndFlush(registro);
 
-        String enlace = "https://sistema-luany-inventario.onrender.com/#restablecer?token=" + tokenPlano;
+        String enlace = publicUrl + "#restablecer?token=" + tokenPlano;
         return new SolicitudCorreo(usuario.getEmail(), usuario.getNombre(), enlace, tokenHash);
+    }
+
+    private static String normalizarUrl(String url) {
+        if (url == null || url.isBlank()) {
+            return "http://localhost:8080/";
+        }
+        return url.endsWith("/") ? url : url + "/";
     }
 
     private static String hashToken(String token) {

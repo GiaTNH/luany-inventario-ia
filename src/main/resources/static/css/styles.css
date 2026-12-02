@@ -4546,6 +4546,9 @@ td:first-child { font-weight: 600; color: var(--texto); }
 .login-screen #form-registro-inicial .login-field .form-error { left: 58px; }
 .login-screen .login-register-back { align-self: center; padding: 5px 10px; border: 0; background: transparent; color: #8D4DE2; cursor: pointer; font-family: 'Inter', sans-serif; font-size: 12px; font-weight: 600; }
 .login-screen .login-register-back:hover { color: #5127B6; text-decoration: underline; }
+.login-screen .login-register-back:disabled { color: #A99DBF; cursor: wait; text-decoration: none; }
+.login-screen .login-otp-copy, .login-screen .login-otp-meta { color: #81758F; font-size: 12px; text-align: center; }
+.login-screen .login-otp-input { font-size: 20px !important; font-weight: 700; letter-spacing: .35em; }
 .login-screen .login-initial-status { margin: 0 0 12px; color: #A73D5E; font-size: 12px; text-align: center; }
 .login-screen .login-initial-success { margin: 0 0 12px; color: #15803D; font-size: 12px; text-align: center; }
 .login-screen .login-field { position: relative; display: grid; height: 76px; grid-template-columns: 25px minmax(0, 1fr) 25px; align-items: center; gap: 12px; margin: 0 0 4px; padding: 11px 18px; border: 1px solid #E5DDFC; border-radius: 23px; background: #F8F5FF; transition: border-color .15s, box-shadow .15s, background .15s; }
