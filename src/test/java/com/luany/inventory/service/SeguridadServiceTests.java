@@ -1,5 +1,6 @@
 package com.luany.inventory.service;
 
+import com.luany.inventory.model.AuditoriaSeguridad;
 import com.luany.inventory.model.Usuario;
 import com.luany.inventory.repository.*;
 import org.junit.jupiter.api.BeforeEach;
@@ -7,6 +8,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.core.session.SessionInformation;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -169,6 +175,30 @@ class SeguridadServiceTests {
         seguridadService.registrarExitoso("ana@luany.com", "192.0.2.20");
 
         verify(bloqueoIpService, never()).limpiar(any());
+    }
+
+    @Test
+    void auditoriaPaginadaUsaDiezRegistrosYOrdenDescendentePorFechaEId() {
+        Page<AuditoriaSeguridad> paginaEsperada =
+                new PageImpl<>(java.util.List.of(), PageRequest.of(1, 10), 25);
+        when(auditoriaRepository.findAll(any(Pageable.class))).thenReturn(paginaEsperada);
+
+        Page<AuditoriaSeguridad> pagina = seguridadService.auditoriaPaginada(1);
+
+        assertEquals(25, pagina.getTotalElements());
+        assertEquals(3, pagina.getTotalPages());
+        verify(auditoriaRepository).findAll(argThat((Pageable solicitud) ->
+                solicitud.getPageNumber() == 1
+                        && solicitud.getPageSize() == 10
+                        && solicitud.getSort().equals(Sort.by(
+                                Sort.Order.desc("fecha"), Sort.Order.desc("id")))));
+    }
+
+    @Test
+    void auditoriaPaginadaRechazaNumerosDePaginaNegativos() {
+        assertThrows(IllegalArgumentException.class, () -> seguridadService.auditoriaPaginada(-1));
+
+        verifyNoInteractions(auditoriaRepository);
     }
 
     @Test

@@ -8,6 +8,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
@@ -29,10 +30,10 @@ public class SeguridadController {
     }
 
     @GetMapping("/auditoria")
-    public List<AuditoriaResponse> auditoria() {
-        return seguridadService.auditoriaReciente().stream()
-                .map(AuditoriaResponse::desde)
-                .toList();
+    public Page<AuditoriaResponse> auditoria(
+            @RequestParam(defaultValue = "0") int pagina) {
+        return seguridadService.auditoriaPaginada(pagina)
+                .map(AuditoriaResponse::desde);
     }
 
     @GetMapping("/bloqueos")

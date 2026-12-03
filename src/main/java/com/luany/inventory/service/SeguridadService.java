@@ -4,6 +4,9 @@ import com.luany.inventory.model.*;
 import com.luany.inventory.repository.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.security.core.session.SessionInformation;
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.stereotype.Service;
@@ -17,6 +20,8 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class SeguridadService {
+
+    private static final int TAMANO_PAGINA_AUDITORIA = 10;
 
     private final IntentoSeguridadRepository intentoRepository;
     private final AuditoriaSeguridadRepository auditoriaRepository;
@@ -188,8 +193,14 @@ public class SeguridadService {
     }
 
     @Transactional(readOnly = true)
-    public List<AuditoriaSeguridad> auditoriaReciente() {
-        return auditoriaRepository.findTop200ByOrderByFechaDesc();
+    public Page<AuditoriaSeguridad> auditoriaPaginada(int pagina) {
+        if (pagina < 0) {
+            throw new IllegalArgumentException("La página no puede ser negativa");
+        }
+        return auditoriaRepository.findAll(PageRequest.of(
+                pagina,
+                TAMANO_PAGINA_AUDITORIA,
+                Sort.by(Sort.Order.desc("fecha"), Sort.Order.desc("id"))));
     }
 
     @Transactional(readOnly = true)

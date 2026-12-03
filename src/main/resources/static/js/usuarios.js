@@ -19,8 +19,13 @@ if (!usuarioActual) {
   const filtroEstado = document.getElementById('filtro-estado');
   const filtroRol = document.getElementById('filtro-rol');
   const usuarioIdActual = Number(usuarioActual.id);
+  const tamanoPaginaSeguridad = 10;
   let usuarios = [];
   let elementoDisparadorModal = null;
+  let paginaSeguridad = 0;
+  let totalPaginasSeguridad = 0;
+  let totalRegistrosSeguridad = 0;
+  let solicitudSeguridad = 0;
 
   function celda(texto) {
     const td = document.createElement('td');
@@ -261,49 +266,89 @@ if (!usuarioActual) {
 
   async function cargarSeguridad() {
     const tbody = document.getElementById('tabla-seguridad-body');
+    const resumen = document.getElementById('seguridad-resumen');
+    const informacionPagina = document.getElementById('seguridad-pagina-info');
+    const botonAnterior = document.getElementById('btn-seguridad-anterior');
+    const botonSiguiente = document.getElementById('btn-seguridad-siguiente');
+    const botonRecargar = document.getElementById('btn-recargar-seguridad');
+    const numeroSolicitud = ++solicitudSeguridad;
+    const parametros = new URLSearchParams({ pagina: String(paginaSeguridad) });
+
+    resumen.textContent = 'Cargando actividad...';
+    botonAnterior.disabled = true;
+    botonSiguiente.disabled = true;
+    botonRecargar.disabled = true;
+    tbody.replaceChildren();
+    const filaCarga = document.createElement('tr');
+    const celdaCarga = celda('Cargando actividad...');
+    celdaCarga.colSpan = 5;
+    filaCarga.appendChild(celdaCarga);
+    tbody.appendChild(filaCarga);
+
     try {
-      const [intentos, auditoria, bloqueos] = await Promise.all([
-        apiGet('/api/seguridad/intentos'),
-        apiGet('/api/seguridad/auditoria'),
-        apiGet('/api/seguridad/bloqueos'),
-      ]);
-      const filas = [
-        ...auditoria.map((item) => ({
-          fecha: item.fecha,
-          cuenta: item.usuarioRelacionado || item.ip || 'Sistema',
-          evento: item.tipoEvento,
-          resultado: item.resultado,
-          descripcion: item.descripcion,
-        })),
-        ...intentos.map((item) => ({
-          fecha: item.fecha,
-          cuenta: item.identificador || item.ip || 'Desconocido',
-          evento: item.tipo,
-          resultado: item.resultado,
-          descripcion: item.descripcion,
-        })),
-        ...bloqueos.map((item) => ({
-          fecha: item.fecha,
-          cuenta: item.usuario?.email || item.realizadoPor || 'Sistema',
-          evento: item.accion,
-          resultado: item.tipo,
-          descripcion: item.motivo,
-        })),
-      ].sort((a, b) => String(b.fecha).localeCompare(String(a.fecha))).slice(0, 100);
-      tbody.replaceChildren(...filas.map((fila) => {
+      const resultado = await apiGet(`/api/seguridad/auditoria?${parametros.toString()}`);
+      if (numeroSolicitud !== solicitudSeguridad) return;
+      if (!Array.isArray(resultado.content)
+          || !Number.isInteger(resultado.number)
+          || !Number.isInteger(resultado.totalPages)
+          || !Number.isSafeInteger(resultado.totalElements)) {
+        throw new Error('La respuesta de auditoría no tiene un formato válido.');
+      }
+
+      const registros = resultado.content;
+      paginaSeguridad = resultado.number ?? 0;
+      totalPaginasSeguridad = resultado.totalPages ?? 0;
+      totalRegistrosSeguridad = resultado.totalElements ?? 0;
+      const inicio = totalRegistrosSeguridad
+        ? paginaSeguridad * tamanoPaginaSeguridad + 1
+        : 0;
+      const fin = Math.min(inicio + registros.length - 1, totalRegistrosSeguridad);
+      resumen.textContent = totalRegistrosSeguridad
+        ? `Mostrando ${inicio}–${fin} de ${totalRegistrosSeguridad} registros`
+        : 'No hay registros de auditoría.';
+      informacionPagina.textContent =
+        `Página ${totalPaginasSeguridad ? paginaSeguridad + 1 : 1} de ${totalPaginasSeguridad || 1}`;
+      botonAnterior.disabled = paginaSeguridad <= 0;
+      botonSiguiente.disabled = totalPaginasSeguridad === 0
+        || paginaSeguridad >= totalPaginasSeguridad - 1;
+
+      if (!registros.length) {
+        const filaVacia = document.createElement('tr');
+        const mensaje = celda('No hay registros de auditoría.');
+        mensaje.colSpan = 5;
+        filaVacia.appendChild(mensaje);
+        tbody.replaceChildren(filaVacia);
+        return;
+      }
+
+      tbody.replaceChildren(...registros.map((fila) => {
         const tr = document.createElement('tr');
-        tr.append(celda(normalizarFechaSeguridad(fila.fecha)), celda(fila.cuenta),
-          celda(fila.evento), celda(fila.resultado), celda(fila.descripcion));
+        tr.append(celda(normalizarFechaSeguridad(fila.fecha)),
+          celda(fila.usuarioRelacionado || fila.ip || 'Sistema'),
+          celda(fila.tipoEvento), celda(fila.resultado), celda(fila.descripcion));
         return tr;
       }));
     } catch (error) {
+      if (numeroSolicitud !== solicitudSeguridad) return;
+      resumen.textContent = 'No se pudo cargar la actividad.';
       tbody.replaceChildren();
       const tr = document.createElement('tr');
       const td = celda(`No se pudo cargar la actividad: ${error.message}`);
       td.colSpan = 5;
       tr.append(td);
       tbody.append(tr);
+    } finally {
+      if (numeroSolicitud === solicitudSeguridad) {
+        botonRecargar.disabled = false;
+      }
     }
+  }
+
+  function cambiarPaginaSeguridad(delta) {
+    const siguiente = paginaSeguridad + delta;
+    if (siguiente < 0 || siguiente >= totalPaginasSeguridad) return;
+    paginaSeguridad = siguiente;
+    cargarSeguridad();
   }
 
   function normalizarFechaSeguridad(fecha) {
@@ -311,6 +356,10 @@ if (!usuarioActual) {
   }
 
   document.getElementById('btn-recargar-seguridad').addEventListener('click', cargarSeguridad);
+  document.getElementById('btn-seguridad-anterior')
+    .addEventListener('click', () => cambiarPaginaSeguridad(-1));
+  document.getElementById('btn-seguridad-siguiente')
+    .addEventListener('click', () => cambiarPaginaSeguridad(1));
 
   filtroBusqueda.addEventListener('input', renderizarUsuarios);
   filtroEstado.addEventListener('change', renderizarUsuarios);

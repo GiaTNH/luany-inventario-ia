@@ -15,6 +15,7 @@ import com.luany.inventory.service.CorreoEnvioException;
 import com.luany.inventory.service.CorreoService;
 import com.luany.inventory.service.OtpService;
 import com.luany.inventory.service.RecuperacionPasswordService;
+import com.luany.inventory.service.SeguridadService;
 import com.luany.inventory.service.UsuarioGestionService;
 import com.luany.inventory.repository.UsuarioRepository;
 import org.junit.jupiter.api.Test;
@@ -40,6 +41,7 @@ import java.util.regex.Pattern;
 import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -83,6 +85,23 @@ class UsuarioControllerSecurityTests {
 
     @MockitoBean
     private UsuarioGestionService usuarioGestionService;
+
+    @MockitoBean
+    private SeguridadService seguridadService;
+
+    @Test
+    void accesoDenegadoSeAuditaUnaVezYConservaEl403() throws Exception {
+        mockMvc.perform(get("/api/usuarios")
+                        .with(user("empleado").roles("EMPLEADO")))
+                .andExpect(status().isForbidden());
+
+        verify(seguridadService, times(1)).registrarAuditoria(
+                eq("empleado"),
+                eq("ACCESO_SIN_AUTORIZACION"),
+                eq("DENEGADO"),
+                any(),
+                eq("Acceso denegado a ruta administrativa o restringida"));
+    }
 
     @Test
     void corsNoPermiteOrigenesLocalesArbitrariosPorDefecto() {

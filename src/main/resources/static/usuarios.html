@@ -159,6 +159,14 @@
             <tbody id="tabla-seguridad-body"><tr><td colspan="5">Cargando actividad...</td></tr></tbody>
           </table>
         </div>
+        <nav class="reportes-paginacion" aria-label="Paginación de actividad y auditoría">
+          <span id="seguridad-resumen" aria-live="polite">Cargando actividad...</span>
+          <div>
+            <button type="button" class="btn btn-secundario" id="btn-seguridad-anterior" disabled>Anterior</button>
+            <span id="seguridad-pagina-info" aria-live="polite">Página 1 de 1</span>
+            <button type="button" class="btn btn-secundario" id="btn-seguridad-siguiente" disabled>Siguiente</button>
+          </div>
+        </nav>
       </div>
 
       <div class="modal-overlay usuarios-modal" id="modal-editar-usuario" role="dialog" aria-modal="true" aria-labelledby="titulo-modal-edicion" aria-hidden="true" hidden>
